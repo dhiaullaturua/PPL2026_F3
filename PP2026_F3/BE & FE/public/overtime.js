@@ -10,6 +10,85 @@
     const emptyMessage = document.getElementById('overtime-empty');
     const toast = document.getElementById('overtime-toast');
     let activeFilter = 'all';
+
+    const OVERTIME_API_BASE = "/api/v1";
+    let OVERTIME_EMPLOYEE_ID = resolveF3EmployeeId("01929b4a-5f10-7a22-9d44-3c8f1b2e7a90");
+
+const F3_UUID_V7_FALLBACK = "01929b4a-5f10-7a22-9d44-3c8f1b2e7a90";
+const F3_UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function isF3UuidV7(v) { return typeof v === "string" && F3_UUID_V7_RE.test(v.trim()); }
+function resolveF3EmployeeId(currentId) {
+  const winId = window.__F3_EMPLOYEE_ID__ || localStorage.getItem("f3-employee-id") || "";
+  if (isF3UuidV7(winId)) return winId.trim();
+  if (isF3UuidV7(currentId)) return currentId.trim();
+  return F3_UUID_V7_FALLBACK;
+}
+function getF3AuthHeaders() {
+  const token = window.__F3_TOKEN__ || localStorage.getItem("f3-auth-token") || "";
+  return token ? { "Accept": "application/json", "Authorization": "Bearer " + token } : { "Accept": "application/json" };
+}
+async function resolveContractEmployeeId(fallbackId) {
+  const initialId = resolveF3EmployeeId(fallbackId);
+  const akunId = window.__F3_AKUN_ID__ || localStorage.getItem("f3-akun-id") || "";
+  const token = window.__F3_TOKEN__ || localStorage.getItem("f3-auth-token") || "";
+  if (window.F3ContractAdapter && typeof window.F3ContractAdapter.loadF3UserContext === "function") {
+    try {
+      const ctx = await window.F3ContractAdapter.loadF3UserContext({ akunId, employeeId: initialId, token });
+      if (ctx && isF3UuidV7(ctx.employeeId)) return ctx.employeeId;
+    } catch (_) {}
+  }
+  return initialId;
+}
+
+
+    function formatShortDateId(dateStr) {
+        if (!dateStr) return "";
+        const parts = String(dateStr).slice(0, 10).split("-");
+        if (parts.length !== 3) return String(dateStr);
+        const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Ags", "Sep", "Okt", "Nov", "Des"];
+        const monthIdx = Number(parts[1]) - 1;
+        return `${Number(parts[2])} ${months[monthIdx] || parts[1]} ${parts[0]}`;
+    }
+
+    function mapApiOvertimeItem(item) {
+        const dateVal = String(item.overtime_date || "").slice(0, 10);
+        const hoursNum = Number(item.duration_hours || 0);
+        const durationText = Number.isFinite(hoursNum) ? hoursNum.toFixed(1).replace(/\.0$/, "") : "0";
+        const mappedStatus = item.status === "approved" || item.status === "rejected" || item.status === "pending"
+            ? item.status
+            : "pending";
+        return {
+            id: `api-overtime-${item.id}`,
+            title: item.reason ? titleFromReason(item.reason) : "Pengajuan Lembur",
+            day: dateVal ? weekdayFor(dateVal) : "Hari Kerja",
+            date: dateVal,
+            start: "17:00",
+            end: "",
+            duration: durationText,
+            status: mappedStatus,
+            approver: item.approved_by ? `Diproses oleh ${item.approved_by}` : undefined,
+            reason: item.reason || "",
+            fromApi: true,
+        };
+    }
+
+    async function syncOvertimeFromApi() {
+        OVERTIME_EMPLOYEE_ID = await resolveContractEmployeeId(OVERTIME_EMPLOYEE_ID);
+        try {
+            const res = await fetch(`${OVERTIME_API_BASE}/overtime?employee_id=${encodeURIComponent(OVERTIME_EMPLOYEE_ID)}`, { headers: getF3AuthHeaders() });
+            if (!res.ok) return;
+            const json = await res.json();
+            if (json.status === "success" && Array.isArray(json.data)) {
+                const mapped = json.data.map(mapApiOvertimeItem);
+                requests.splice(0, requests.length, ...mapped);
+                saveRequests();
+                renderRequests();
+            }
+        } catch (err) {
+            console.warn("Gagal sinkronisasi lembur dari API:", err);
+        }
+    }
+
     let toastTimeout;
 
     function populateTimeOptions(select, selectedTime) {
@@ -28,48 +107,12 @@
     populateTimeOptions(startTime, '17:30');
     populateTimeOptions(endTime, '21:00');
 
-    const seedRequests = [
-        {
-            id: 'sample-overtime-1',
-            title: 'Lembur abcde',
-            day: 'Jumat',
-            date: '2026-10-23',
-            start: '18:00',
-            end: '21:30',
-            duration: '3.5',
-            status: 'approved',
-            approver: 'Disetujui oleh Hendra Gunawan (Manager IT)',
-            rate: 'Rate 1.5x',
-        },
-        {
-            id: 'sample-overtime-2',
-            title: 'Lembur abcde',
-            day: 'Rabu',
-            date: '2026-10-21',
-            start: '17:30',
-            end: '20:00',
-            duration: '2.5',
-            status: 'rejected',
-            rejection: 'Melebihi kuota lembur mingguan divisi & tanpa approval SPK awal.',
-        },
-        {
-            id: 'sample-overtime-3',
-            title: 'Lembur abcde',
-            day: 'Minggu',
-            date: '2026-10-18',
-            start: '19:00',
-            end: '22:00',
-            duration: '3.0',
-            status: 'approved',
-            approver: 'Disetujui oleh HR Operations',
-            rate: 'Rate 2.0x (Shift Malam)',
-        },
-    ];
+    const seedRequests = [];
 
     function loadRequests() {
         try {
             const savedRequests = localStorage.getItem(storageKey);
-            if (savedRequests === null) return seedRequests.slice();
+            if (savedRequests === null) return [];
             const parsedRequests = JSON.parse(savedRequests);
             const isValid = Array.isArray(parsedRequests) && parsedRequests.every((request) =>
                 request !== null
