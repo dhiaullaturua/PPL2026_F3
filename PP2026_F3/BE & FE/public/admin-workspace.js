@@ -1,10 +1,40 @@
-(() => {
+(async () => {
   const holidayStorageKey = "attendance-admin-holidays";
   const scheduleStorageKey = "attendance-admin-work-schedule";
   const overtimeStorageKey = "attendance-admin-overtime-status";
   const lateStorageKey = "attendance-late-requests";
   const overtimeRequestStorageKey = "attendance-overtime-requests";
   const page = document.body.dataset.adminPage;
+  const API_BASE = window.__F3_API_BASE__
+    ? String(window.__F3_API_BASE__).replace(/\/+$/, "")
+    : "/api/v1";
+
+  function getAuthHeaders(extra = {}) {
+    const token =
+      window.__F3_TOKEN__ || localStorage.getItem("f3-auth-token") || "";
+    return {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...extra,
+    };
+  }
+
+  async function apiRequest(path, options = {}) {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: getAuthHeaders(options.headers || {}),
+    });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch (_) {}
+    if (!response.ok)
+      throw new Error(
+        payload?.message || `Permintaan gagal (${response.status})`,
+      );
+    return payload;
+  }
 
   function readStoredArray(key) {
     try {
@@ -21,7 +51,8 @@
   function readStoredObject(key) {
     try {
       const value = JSON.parse(localStorage.getItem(key) || "{}");
-      if (value && typeof value === "object" && !Array.isArray(value)) return value;
+      if (value && typeof value === "object" && !Array.isArray(value))
+        return value;
       console.error(`Expected ${key} in local storage to contain an object.`);
       return {};
     } catch (error) {
@@ -44,13 +75,40 @@
     );
   }
 
-  function renderSubmittedOvertimeRequests() {
+  async function renderSubmittedOvertimeRequests() {
     if (page !== "overtime") return;
     const list = document.getElementById("admin-overtime-list");
     if (!list) return;
     const savedRequests = readStoredArray(overtimeRequestStorageKey);
-    const dynamicCards = savedRequests
-      .filter((request) => request && request.status && request.date && request.start && request.end)
+    let apiRequests = [];
+    try {
+      const payload = await apiRequest("/overtime");
+      apiRequests = Array.from(payload?.data || []).map((item) => ({
+        id: `api-overtime-${item.id}`,
+        employee: item.employee_id || "Karyawan",
+        role: "Karyawan",
+        reason: item.reason || "Pengajuan Lembur",
+        date: String(item.overtime_date || "").slice(0, 10),
+        day: String(item.overtime_date || "").slice(0, 10),
+        start: String(item.start_time || "17:00").slice(0, 5),
+        end: String(item.end_time || "").slice(0, 5),
+        duration: String(Number(item.duration_hours || 0).toFixed(1)),
+        status: item.status || "pending",
+        supervisor: item.approved_by || "Menunggu verifikasi atasan",
+      }));
+    } catch (error) {
+      console.warn("Sinkronisasi lembur API tidak tersedia:", error.message);
+    }
+    const sourceRequests = apiRequests.length > 0 ? apiRequests : savedRequests;
+    const dynamicCards = sourceRequests
+      .filter(
+        (request) =>
+          request &&
+          request.status &&
+          request.date &&
+          request.start &&
+          request.end,
+      )
       .map(
         (request) => `
                 <article class="admin-overtime-card" data-request-id="${escapeHtml(request.id || `overtime-${Date.now()}`)}" data-status="${escapeHtml(request.status || "pending")}">
@@ -81,9 +139,7 @@
       )
       .join("");
 
-    if (dynamicCards) {
-      list.insertAdjacentHTML("beforeend", dynamicCards);
-    }
+    list.innerHTML = dynamicCards;
   }
 
   function renderSubmittedLateReasons() {
@@ -127,13 +183,15 @@
     const notice = document.getElementById("admin-overtime-notice");
     const validStatuses = new Set(["pending", "approved", "rejected"]);
     const statusOverrides = new Map();
-    Object.entries(readStoredObject(overtimeStorageKey)).forEach(([requestId, status]) => {
-      if (typeof requestId === "string" && validStatuses.has(status)) {
-        statusOverrides.set(requestId, status);
-      } else {
-        console.error(`Ignoring invalid status override for ${requestId}.`);
-      }
-    });
+    Object.entries(readStoredObject(overtimeStorageKey)).forEach(
+      ([requestId, status]) => {
+        if (typeof requestId === "string" && validStatuses.has(status)) {
+          statusOverrides.set(requestId, status);
+        } else {
+          console.error(`Ignoring invalid status override for ${requestId}.`);
+        }
+      },
+    );
     let activeStatus = "pending";
 
     function statusFor(card) {
@@ -141,32 +199,41 @@
     }
 
     function updateCounts() {
-      const totals = { pending: 14, approved: 8, rejected: 2 };
+      const totals = { pending: 0, approved: 0, rejected: 0 };
       cards.forEach((card) => {
-        const originalStatus = card.dataset.status;
         const currentStatus = statusFor(card);
-        if (originalStatus !== currentStatus) {
-          totals[originalStatus] = Math.max(0, totals[originalStatus] - 1);
+        if (Object.hasOwn(totals, currentStatus)) {
           totals[currentStatus] += 1;
         }
       });
 
       tabs.forEach((tab) => {
-        tab.querySelector(".admin-tab-count").textContent = String(totals[tab.dataset.status]);
+        tab.querySelector(".admin-tab-count").textContent = String(
+          totals[tab.dataset.status],
+        );
       });
     }
 
     function saveStatuses() {
-      localStorage.setItem(overtimeStorageKey, JSON.stringify(Object.fromEntries(statusOverrides)));
+      localStorage.setItem(
+        overtimeStorageKey,
+        JSON.stringify(Object.fromEntries(statusOverrides)),
+      );
       updateCounts();
     }
 
     function updateSelection() {
-      const visibleCards = cards.filter((card) => statusFor(card) === activeStatus);
-      const selectedCards = visibleCards.filter((card) => card.querySelector(".admin-card-check").checked);
+      const visibleCards = cards.filter(
+        (card) => statusFor(card) === activeStatus,
+      );
+      const selectedCards = visibleCards.filter(
+        (card) => card.querySelector(".admin-card-check").checked,
+      );
       selectedCount.textContent = `${selectedCards.length} dipilih`;
-      selectAll.checked = visibleCards.length > 0 && selectedCards.length === visibleCards.length;
-      selectAll.indeterminate = selectedCards.length > 0 && selectedCards.length < visibleCards.length;
+      selectAll.checked =
+        visibleCards.length > 0 && selectedCards.length === visibleCards.length;
+      selectAll.indeterminate =
+        selectedCards.length > 0 && selectedCards.length < visibleCards.length;
       approveSelected.disabled = selectedCards.length === 0;
     }
 
@@ -185,13 +252,43 @@
       updateCounts();
     }
 
-    function setSelectedStatus(nextStatus) {
-      const chosen = cards.filter((card) => statusFor(card) === activeStatus && card.querySelector(".admin-card-check").checked);
-      chosen.forEach((card) => {
-        statusOverrides.set(card.dataset.requestId, nextStatus);
-      });
+    async function setSelectedStatus(nextStatus) {
+      const chosen = cards.filter(
+        (card) =>
+          statusFor(card) === activeStatus &&
+          card.querySelector(".admin-card-check")?.checked,
+      );
+      approveSelected.disabled = true;
+
+      for (const card of chosen) {
+        const requestId = card.dataset.requestId;
+        if (requestId?.startsWith("api-overtime-")) {
+          try {
+            await apiRequest(
+              `/overtime/${requestId.replace("api-overtime-", "")}/status`,
+              {
+                method: "PATCH",
+                body: JSON.stringify({
+                  status: nextStatus,
+                  approved_by: "Staf Admin",
+                  ...(nextStatus === "rejected"
+                    ? { rejection_reason: "Ditolak melalui persetujuan massal" }
+                    : {}),
+                }),
+              },
+            );
+          } catch (error) {
+            notice.textContent = error.message;
+            approveSelected.disabled = false;
+            return;
+          }
+        }
+        statusOverrides.set(requestId, nextStatus);
+      }
+
       saveStatuses();
       renderCards();
+      approveSelected.disabled = false;
       notice.textContent = `${chosen.length} pengajuan ${nextStatus === "approved" ? "disetujui" : "ditolak"}.`;
     }
 
@@ -213,22 +310,127 @@
     });
 
     cards.forEach((card) => {
-      card.querySelector(".admin-card-check").addEventListener("change", updateSelection);
-      card.querySelector(".admin-approve-button").addEventListener("click", () => {
-        statusOverrides.set(card.dataset.requestId, "approved");
-        saveStatuses();
-        renderCards();
-      });
-      card.querySelector(".admin-reject-button").addEventListener("click", () => {
-        statusOverrides.set(card.dataset.requestId, "rejected");
-        saveStatuses();
-        renderCards();
-      });
+      card
+        .querySelector(".admin-card-check")
+        .addEventListener("change", updateSelection);
+      card
+        .querySelector(".admin-approve-button")
+        .addEventListener("click", async () => {
+          const requestId = card.dataset.requestId;
+          if (requestId?.startsWith("api-overtime-")) {
+            try {
+              await apiRequest(
+                `/overtime/${requestId.replace("api-overtime-", "")}/status`,
+                {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    status: "approved",
+                    approved_by: "Staf Admin",
+                  }),
+                },
+              );
+            } catch (error) {
+              notice.textContent = error.message;
+              return;
+            }
+          }
+          statusOverrides.set(requestId, "approved");
+          saveStatuses();
+          renderCards();
+        });
+      card
+        .querySelector(".admin-reject-button")
+        .addEventListener("click", async () => {
+          const requestId = card.dataset.requestId;
+          if (requestId?.startsWith("api-overtime-")) {
+            const rejectionReason = window.prompt("Alasan penolakan lembur:");
+            if (!rejectionReason?.trim()) return;
+            try {
+              await apiRequest(
+                `/overtime/${requestId.replace("api-overtime-", "")}/status`,
+                {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    status: "rejected",
+                    approved_by: "Staf Admin",
+                    rejection_reason: rejectionReason.trim(),
+                  }),
+                },
+              );
+            } catch (error) {
+              notice.textContent = error.message;
+              return;
+            }
+          }
+          statusOverrides.set(requestId, "rejected");
+          saveStatuses();
+          renderCards();
+        });
     });
 
-    approveSelected.addEventListener("click", () => setSelectedStatus("approved"));
-    renderSubmittedOvertimeRequests();
+    approveSelected.addEventListener("click", () =>
+      setSelectedStatus("approved"),
+    );
+    await renderSubmittedOvertimeRequests();
     cards = Array.from(document.querySelectorAll(".admin-overtime-card"));
+    cards.forEach((card) => {
+      card
+        .querySelector(".admin-card-check")
+        ?.addEventListener("change", updateSelection);
+      card
+        .querySelector(".admin-approve-button")
+        ?.addEventListener("click", async () => {
+          const requestId = card.dataset.requestId;
+          if (requestId?.startsWith("api-overtime-")) {
+            try {
+              await apiRequest(
+                `/overtime/${requestId.replace("api-overtime-", "")}/status`,
+                {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    status: "approved",
+                    approved_by: "Staf Admin",
+                  }),
+                },
+              );
+            } catch (error) {
+              notice.textContent = error.message;
+              return;
+            }
+          }
+          statusOverrides.set(requestId, "approved");
+          saveStatuses();
+          renderCards();
+        });
+      card
+        .querySelector(".admin-reject-button")
+        ?.addEventListener("click", async () => {
+          const requestId = card.dataset.requestId;
+          const rejectionReason = window.prompt("Alasan penolakan lembur:");
+          if (!rejectionReason?.trim()) return;
+          if (requestId?.startsWith("api-overtime-")) {
+            try {
+              await apiRequest(
+                `/overtime/${requestId.replace("api-overtime-", "")}/status`,
+                {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    status: "rejected",
+                    approved_by: "Staf Admin",
+                    rejection_reason: rejectionReason.trim(),
+                  }),
+                },
+              );
+            } catch (error) {
+              notice.textContent = error.message;
+              return;
+            }
+          }
+          statusOverrides.set(requestId, "rejected");
+          saveStatuses();
+          renderCards();
+        });
+    });
     renderCards();
   }
 
@@ -253,19 +455,81 @@
     const notice = document.getElementById("admin-calendar-notice");
     let holidays = readStoredArray(holidayStorageKey);
 
-    function readSchedule() {
-      const defaults = { workStart: "07:00", workEnd: "17:00", breakStart: "12:00", breakEnd: "13:00" };
+    async function syncCalendarFromApi() {
       try {
-        const saved = JSON.parse(localStorage.getItem(scheduleStorageKey) || "null");
+        const [schedulePayload, holidayPayload] = await Promise.all([
+          apiRequest("/calendar/schedule"),
+          apiRequest("/calendar/holidays"),
+        ]);
+
+        const schedule = schedulePayload?.data;
+        if (schedule) {
+          scheduleInputs.workStart.value = String(
+            schedule.work_start || "07:00",
+          ).slice(0, 5);
+          scheduleInputs.workEnd.value = String(
+            schedule.work_end || "17:00",
+          ).slice(0, 5);
+          scheduleInputs.breakStart.value = String(
+            schedule.break_start || "12:00",
+          ).slice(0, 5);
+          scheduleInputs.breakEnd.value = String(
+            schedule.break_end || "13:00",
+          ).slice(0, 5);
+          localStorage.setItem(
+            scheduleStorageKey,
+            JSON.stringify({
+              workStart: scheduleInputs.workStart.value,
+              workEnd: scheduleInputs.workEnd.value,
+              breakStart: scheduleInputs.breakStart.value,
+              breakEnd: scheduleInputs.breakEnd.value,
+            }),
+          );
+        }
+
+        if (Array.isArray(holidayPayload?.data)) {
+          holidays = holidayPayload.data.map((holiday) => ({
+            id: String(holiday.id),
+            date: String(holiday.holiday_date || "").slice(0, 10),
+            name: String(holiday.name || ""),
+            createdBy: roleInput.value,
+          }));
+          localStorage.setItem(holidayStorageKey, JSON.stringify(holidays));
+          renderHolidays();
+        }
+      } catch (error) {
+        console.warn(
+          "Sinkronisasi kalender API tidak tersedia:",
+          error.message,
+        );
+      }
+    }
+
+    function readSchedule() {
+      const defaults = {
+        workStart: "07:00",
+        workEnd: "17:00",
+        breakStart: "12:00",
+        breakEnd: "13:00",
+      };
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem(scheduleStorageKey) || "null",
+        );
         if (!saved || typeof saved !== "object") return defaults;
         return Object.fromEntries(
           Object.entries(defaults).map(([key, fallback]) => [
             key,
-            typeof saved[key] === "string" && /^\d{2}:\d{2}$/.test(saved[key]) ? saved[key] : fallback,
+            typeof saved[key] === "string" && /^\d{2}:\d{2}$/.test(saved[key])
+              ? saved[key]
+              : fallback,
           ]),
         );
       } catch (error) {
-        console.error(`Could not read ${scheduleStorageKey} from local storage.`, error);
+        console.error(
+          `Could not read ${scheduleStorageKey} from local storage.`,
+          error,
+        );
         return defaults;
       }
     }
@@ -274,33 +538,61 @@
       scheduleInputs[key].value = value;
     });
 
-    scheduleForm.addEventListener("submit", (event) => {
+    scheduleForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       const schedule = Object.fromEntries(
-        Object.entries(scheduleInputs).map(([key, input]) => [key, input.value]),
+        Object.entries(scheduleInputs).map(([key, input]) => [
+          key,
+          input.value,
+        ]),
       );
       if (
         !schedule.workStart ||
         !schedule.workEnd ||
         !schedule.breakStart ||
         !schedule.breakEnd ||
-        !(schedule.workStart < schedule.breakStart &&
+        !(
+          schedule.workStart < schedule.breakStart &&
           schedule.breakStart < schedule.breakEnd &&
-          schedule.breakEnd < schedule.workEnd)
+          schedule.breakEnd < schedule.workEnd
+        )
       ) {
-        notice.textContent = "Jadwal tidak valid. Pastikan jam masuk < mulai istirahat < selesai istirahat < selesai kerja.";
+        notice.textContent =
+          "Jadwal tidak valid. Pastikan jam masuk < mulai istirahat < selesai istirahat < selesai kerja.";
         notice.setAttribute("role", "alert");
         return;
       }
 
       localStorage.setItem(scheduleStorageKey, JSON.stringify(schedule));
-      notice.setAttribute("role", "status");
-      notice.textContent = "Jadwal kerja berhasil disimpan dan tampil di kalender karyawan pada perangkat ini.";
+      try {
+        await apiRequest("/calendar/schedule", {
+          method: "PUT",
+          body: JSON.stringify({
+            work_start: schedule.workStart,
+            work_end: schedule.workEnd,
+            break_start: schedule.breakStart,
+            break_end: schedule.breakEnd,
+          }),
+        });
+        notice.setAttribute("role", "status");
+        notice.textContent =
+          "Jadwal kerja berhasil disimpan ke server dan terlihat oleh seluruh perangkat.";
+      } catch (error) {
+        notice.setAttribute("role", "alert");
+        notice.textContent = `${error.message} Jadwal lokal tetap tersimpan pada perangkat ini.`;
+      }
     });
 
     function renderHolidays() {
       const storedCount = holidays.length;
-      holidays = holidays.filter((holiday) => holiday && typeof holiday.id === "string" && typeof holiday.date === "string" && typeof holiday.name === "string" && typeof holiday.createdBy === "string");
+      holidays = holidays.filter(
+        (holiday) =>
+          holiday &&
+          typeof holiday.id === "string" &&
+          typeof holiday.date === "string" &&
+          typeof holiday.name === "string" &&
+          typeof holiday.createdBy === "string",
+      );
       if (holidays.length < storedCount) {
         console.error("Ignoring malformed holiday entries from local storage.");
       }
@@ -332,7 +624,7 @@
       );
     }
 
-    form.addEventListener("submit", (event) => {
+    form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const date = dateInput.value;
       const name = nameInput.value.trim();
@@ -342,33 +634,64 @@
       }
 
       const existing = holidays.find((holiday) => holiday.date === date);
-      if (existing) {
-        existing.name = name;
-        existing.createdBy = roleInput.value;
-      } else {
-        holidays.push({
-          id: `${date}-${Date.now()}`,
-          date,
-          name,
-          createdBy: roleInput.value,
-        });
+      try {
+        if (existing) {
+          const payload = await apiRequest(
+            `/calendar/holidays/${existing.id}`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ holiday_date: date, name }),
+            },
+          );
+          existing.name = name;
+          existing.createdBy = roleInput.value;
+        } else {
+          const payload = await apiRequest("/calendar/holidays", {
+            method: "POST",
+            body: JSON.stringify({
+              holiday_date: date,
+              name,
+              category: "holiday",
+            }),
+          });
+          holidays.push({
+            id: String(payload.data.id),
+            date,
+            name,
+            createdBy: roleInput.value,
+          });
+        }
+        localStorage.setItem(holidayStorageKey, JSON.stringify(holidays));
+        nameInput.value = "";
+        notice.setAttribute("role", "status");
+        notice.textContent = "Hari libur berhasil disimpan ke server.";
+        renderHolidays();
+      } catch (error) {
+        notice.setAttribute("role", "alert");
+        notice.textContent = error.message;
       }
-
-      localStorage.setItem(holidayStorageKey, JSON.stringify(holidays));
-      nameInput.value = "";
-      notice.textContent = "Hari libur disimpan dan akan ditampilkan di kalender karyawan pada perangkat ini.";
-      renderHolidays();
     });
 
-    list.addEventListener("click", (event) => {
+    list.addEventListener("click", async (event) => {
       const button = event.target.closest("[data-holiday-id]");
       if (!button) return;
-      holidays = holidays.filter((holiday) => holiday.id !== button.dataset.holidayId);
-      localStorage.setItem(holidayStorageKey, JSON.stringify(holidays));
-      notice.textContent = "Hari libur dihapus dari kalender bersama pada perangkat ini.";
-      renderHolidays();
+      const holidayId = button.dataset.holidayId;
+      try {
+        await apiRequest(`/calendar/holidays/${holidayId}`, {
+          method: "DELETE",
+        });
+        holidays = holidays.filter((holiday) => holiday.id !== holidayId);
+        localStorage.setItem(holidayStorageKey, JSON.stringify(holidays));
+        notice.setAttribute("role", "status");
+        notice.textContent = "Hari libur berhasil dihapus dari server.";
+        renderHolidays();
+      } catch (error) {
+        notice.setAttribute("role", "alert");
+        notice.textContent = error.message;
+      }
     });
 
+    syncCalendarFromApi();
     renderHolidays();
   }
 })();

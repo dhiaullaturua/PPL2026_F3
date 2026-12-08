@@ -1,4 +1,26 @@
 <?php
+
+use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Http\Request;
+
+define('LARAVEL_START', microtime(true));
+
+require_once __DIR__.'/../vendor/autoload.php';
+
+$app = require_once __DIR__.'/../bootstrap/app.php';
+
+$kernel = $app->make(Kernel::class);
+
+$response = $kernel->handle(
+    $request = Request::capture()
+);
+
+$response->send();
+
+$kernel->terminate($request, $response);
+
+exit;
+
 $attendancePage = $_GET['page'] ?? '';
 
 if (in_array($attendancePage, ['admin-monitor', 'admin-rekap', 'admin-keterlambatan', 'admin-log-kedatangan'], true)) {
@@ -524,25 +546,7 @@ if (in_array($attendancePage, ['profil', 'notifikasi'], true)) {
                 <button class="filter-chip" data-filter="announcement" type="button">Pengumuman <span id="announcement-count"></span></button>
                 <button class="filter-chip" data-filter="overtime" type="button">Pengajuan Lembur <span id="overtime-count"></span></button>
             </nav>
-            <div class="notice-day">HARI INI <small>Terbaru</small></div>
-            <section class="notification-card" data-category="announcement" data-id="schedule-announcement">
-                <span class="notice-icon">✿</span><div class="notice-content">
-                    <div class="notice-meta">PENGUMUMAN HR &amp; GA</div>
-                    <h2 class="notice-title">Penyesuaian Batas Verifikasi Jadwal Kerja dan Presensi</h2>
-                    <p class="notice-description">Perhatikan batas klarifikasi kehadiran, persetujuan lembur, dan penguncian data payroll bulan Oktober.</p>
-                    <small class="notice-time">◷ 19 Okt 2026</small>
-                    <a class="notice-action" href="?page=pengumuman-jadwal">Lihat Pengumuman</a>
-                </div><span class="notice-dot"></span><button class="notice-more" type="button" aria-label="Tandai sudah dibaca">⋮</button>
-            </section>
-            <div class="notice-day">MINGGU INI</div>
-            <section class="notification-card" data-category="overtime" data-id="overtime-approved">
-                <span class="notice-icon">◴</span><div class="notice-content">
-                    <div class="notice-meta blue">LEMBUR DISETUJUI</div>
-                    <h2 class="notice-title">Lembur Telah Disetujui (2.5 Jam)</h2>
-                    <p class="notice-description">Lembur tugas proyek akhir pekan telah diverifikasi dan masuk ke perhitungan payroll bulan berjalan.</p>
-                    <small class="notice-time">▣ 19 Okt 2026</small>
-                </div><span class="notice-dot"></span><button class="notice-more" type="button" aria-label="Tandai sudah dibaca">⋮</button>
-            </section>
+
             <p class="notice-empty" id="notice-empty" hidden>Tidak ada notifikasi pada kategori ini.</p>
         <?php } ?>
     </main>
@@ -563,54 +567,7 @@ if (in_array($attendancePage, ['profil', 'notifikasi'], true)) {
         });
     </script>
     <?php } else { ?>
-    <script>
-        const notificationCards = Array.from(document.querySelectorAll('.notification-card'));
-        const readIds = new Set(JSON.parse(localStorage.getItem('attendance-read-notifications') || '[]'));
-        let activeFilter = 'all';
-
-        function updateNotifications() {
-            let visibleCount = 0;
-            let unreadCount = 0;
-            notificationCards.forEach((card) => {
-                const isRead = readIds.has(card.dataset.id);
-                card.classList.toggle('read', isRead);
-                if (isRead) card.setAttribute('aria-label', 'Notifikasi sudah dibaca');
-                const matchesFilter = activeFilter === 'all' || card.dataset.category === activeFilter;
-                card.hidden = !matchesFilter;
-                if (matchesFilter) visibleCount += 1;
-                if (!isRead) unreadCount += 1;
-            });
-            document.getElementById('unread-count').textContent = `${unreadCount} Baru`;
-            document.getElementById('total-count').textContent = notificationCards.length;
-            document.getElementById('announcement-count').textContent = notificationCards.filter((card) => card.dataset.category === 'announcement').length;
-            document.getElementById('overtime-count').textContent = notificationCards.filter((card) => card.dataset.category === 'overtime').length;
-            document.getElementById('notice-empty').hidden = visibleCount !== 0;
-            document.querySelectorAll('.notice-day').forEach((heading) => {
-                const card = heading.nextElementSibling;
-                heading.hidden = !card || card.hidden;
-            });
-            localStorage.setItem('attendance-read-notifications', JSON.stringify(Array.from(readIds)));
-        }
-
-        document.querySelectorAll('.filter-chip').forEach((button) => {
-            button.addEventListener('click', () => {
-                activeFilter = button.dataset.filter;
-                document.querySelectorAll('.filter-chip').forEach((chip) => chip.classList.toggle('active', chip === button));
-                updateNotifications();
-            });
-        });
-        document.querySelectorAll('.notice-more').forEach((button) => {
-            button.addEventListener('click', () => {
-                readIds.add(button.closest('.notification-card').dataset.id);
-                updateNotifications();
-            });
-        });
-        document.getElementById('mark-all-read').addEventListener('click', () => {
-            notificationCards.forEach((card) => readIds.add(card.dataset.id));
-            updateNotifications();
-        });
-        updateNotifications();
-    </script>
+    <script src="notifications-dynamic.js?v=1"></script>
     <?php } ?>
 </body>
 </html>

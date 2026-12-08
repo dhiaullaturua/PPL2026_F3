@@ -77,7 +77,7 @@
                 <div class="summary-card">
                     <div class="label">Tepat Waktu</div>
                     <div class="summary-value-row">
-                        <strong>21</strong>
+                        <strong id="ontime-attendance-count">0</strong>
                         <span class="summary-inline-detail summary-inline-detail--ontime">Hari</span>
                     </div>
                     <div class="tag-row"><span class="dot green"></span> Total tepat waktu bulan ini</div>
@@ -95,7 +95,7 @@
                 <div class="summary-card summary-card--overtime">
                     <div class="label">Lembur</div>
                     <div class="summary-value-row">
-                        <strong>4.5</strong>
+                        <strong id="dashboard-overtime-hours">0</strong>
                         <span class="summary-inline-detail summary-inline-detail--overtime">Jam</span>
                     </div>
                     <div class="tag-row"><span class="dot blue"></span> Total jam bulan ini</div>
@@ -108,7 +108,7 @@
                     <a href="{{ route('karyawan.attendance.history') }}">Lihat Semua</a>
                 </div>
 
-                <div class="history-list">
+                <div class="history-list" id="dashboard-history-list">
                     <div class="history-item">
                         <div class="day-tag">
                             <strong>23</strong>
@@ -576,12 +576,18 @@
 
             updateAttendanceActions();
             updateCheckinBadge();
-            updateDashboardClock();
-            window.setInterval(updateDashboardClock, 1000);
-            window.setInterval(updateAttendanceActions, 1000);
-            window.setInterval(updateCheckinBadge, 1000);
+            window.refreshDashboardAttendanceActions = function () {
+                updateAttendanceActions();
+                updateCheckinBadge();
+            };
         })();
-        document.getElementById('calendar-previous').addEventListener('click', () => {
+
+        updateDashboardClock();
+        setInterval(updateDashboardClock, 1000);
+        renderCalendar();
+        updateAttendanceSummary();
+
+        document.getElementById('calendar-previous')?.addEventListener('click', () => {
             visibleCalendarMonth -= 1;
             if (visibleCalendarMonth < 0) {
                 visibleCalendarMonth = 11;
@@ -589,7 +595,8 @@
             }
             renderCalendar();
         });
-        document.getElementById('calendar-next').addEventListener('click', () => {
+
+        document.getElementById('calendar-next')?.addEventListener('click', () => {
             visibleCalendarMonth += 1;
             if (visibleCalendarMonth > 11) {
                 visibleCalendarMonth = 0;
@@ -597,7 +604,145 @@
             }
             renderCalendar();
         });
-        renderCalendar();
-        updateAttendanceSummary();
+
+        const API_BASE = (window.__F3_API_BASE__ ? String(window.__F3_API_BASE__).replace(/\/+$/, '') : '/api/v1');
+
+        function getDashboardAuthHeaders(extra = {}) {
+            const token = window.__F3_TOKEN__ || localStorage.getItem('f3-auth-token') || '';
+            return {
+                Accept: 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                ...extra
+            };
+        }
+
+        function updateDashboardApiCards(attendanceData, overtimeData) {
+            const monthPrefix = `${todayParts.year}-${todayParts.month}-`;
+            const monthAttendance = attendanceData.filter((row) =>
+                String(row.attendance_date || '').startsWith(monthPrefix)
+            );
+            const ontimeCount = monthAttendance.filter((row) => row.status === 'hadir').length;
+            const lateRecords = monthAttendance.filter((row) => row.status === 'terlambat');
+
+            document.getElementById('ontime-attendance-count').textContent = String(ontimeCount);
+            document.getElementById('late-attendance-count').textContent = String(lateRecords.length);
+
+            const lateDuration = lateRecords.reduce((total, row) => {
+                const seconds = Number(row.lateness_seconds || row.late_seconds || 0);
+                return total + (Number.isFinite(seconds) ? seconds : 0);
+            }, 0);
+            document.getElementById('late-attendance-duration').textContent = lateRecords.length
+                ? formatLatenessDuration(lateDuration)
+                : 'Belum tercatat';
+
+            const monthOvertime = overtimeData.filter((row) =>
+                String(row.overtime_date || '').startsWith(monthPrefix)
+                && row.status !== 'rejected'
+            );
+            const overtimeHours = monthOvertime.reduce((total, row) => total + Number(row.duration_hours || 0), 0);
+            document.getElementById('dashboard-overtime-hours').textContent = Number(overtimeHours.toFixed(1)).toString();
+
+            const historyList = document.getElementById('dashboard-history-list');
+            const recentAttendance = [...monthAttendance]
+                .sort((left, right) => String(right.attendance_date || '').localeCompare(String(left.attendance_date || '')))
+                .slice(0, 2);
+
+            historyList.innerHTML = recentAttendance.length ? recentAttendance.map((row) => {
+                const date = new Date(`${String(row.attendance_date).slice(0, 10)}T12:00:00+07:00`);
+                const day = new Intl.DateTimeFormat('id-ID', { day: '2-digit', timeZone: 'Asia/Jakarta' }).format(date);
+                const weekday = new Intl.DateTimeFormat('id-ID', { weekday: 'short', timeZone: 'Asia/Jakarta' }).format(date).toUpperCase();
+                const clockIn = String(row.clock_in || '').slice(11, 16);
+                const clockOut = String(row.clock_out || '').slice(11, 16);
+                const shift = `${clockIn || '--:--'} – ${clockOut || '--:--'}`;
+                const isLate = row.status === 'terlambat';
+
+                return `<div class="history-item">
+                    <div class="day-tag"><strong>${escapeCalendarText(day)}</strong><span>${escapeCalendarText(weekday)}</span></div>
+                    <div class="meta"><div class="time-line"><span class="shift">${escapeCalendarText(shift)}</span><span>WIB</span></div></div>
+                    <button class="badge ${isLate ? 'yellow' : 'green'}" type="button">${isLate ? 'Terlambat' : 'Tepat Waktu'}</button>
+                </div>`;
+            }).join('') : '<p class="calendar-date-details">Belum ada riwayat presensi pada bulan ini.</p>';
+        }
+
+        async function syncDashboardFromApi(employeeId = window.__F3_EMPLOYEE_ID__ || localStorage.getItem('f3-employee-id') || '') {
+            if (!employeeId) {
+                console.warn('employeeId belum tersedia dari konteks login F-1/F-2.');
+                return;
+            }
+            try {
+                const scheduleRes = await fetch(`${API_BASE}/calendar/schedule`, {
+                    headers: getDashboardAuthHeaders()
+                });
+                if (scheduleRes.ok) {
+                    const scheduleJson = await scheduleRes.json();
+                    if (scheduleJson.status === 'success' && scheduleJson.data) {
+                        localStorage.setItem('attendance-admin-work-schedule', JSON.stringify({
+                            workStart: String(scheduleJson.data.work_start || '07:00').slice(0, 5),
+                            workEnd: String(scheduleJson.data.work_end || '17:00').slice(0, 5),
+                            breakStart: String(scheduleJson.data.break_start || '12:00').slice(0, 5),
+                            breakEnd: String(scheduleJson.data.break_end || '13:00').slice(0, 5)
+                        }));
+                    }
+                }
+
+                const holidaysRes = await fetch(`${API_BASE}/calendar/holidays`, {
+                    headers: getDashboardAuthHeaders()
+                });
+                if (holidaysRes.ok) {
+                    const holidaysJson = await holidaysRes.json();
+                    if (holidaysJson.status === 'success' && Array.isArray(holidaysJson.data)) {
+                        const mappedHolidays = holidaysJson.data.map((item) => ({
+                            date: String(item.holiday_date).slice(0, 10),
+                            name: item.name,
+                            createdBy: item.category || 'Admin'
+                        }));
+                        localStorage.setItem('attendance-admin-holidays', JSON.stringify(mappedHolidays));
+                    }
+                }
+
+                const attendanceRes = await fetch(`${API_BASE}/attendance?employee_id=${encodeURIComponent(employeeId)}`, {
+                    headers: getDashboardAuthHeaders()
+                });
+                let attendanceData = [];
+                if (attendanceRes.ok) {
+                    const attendanceJson = await attendanceRes.json();
+                    if (attendanceJson.status === 'success' && Array.isArray(attendanceJson.data)) {
+                        attendanceData = attendanceJson.data;
+                        attendanceData.forEach((row) => {
+                            const dateKey = String(row.attendance_date).slice(0, 10);
+                            if (row.clock_in) {
+                                localStorage.setItem(`attendance-checkin-${dateKey}`, 'recorded');
+                            }
+                            if (row.clock_out) {
+                                localStorage.setItem(`attendance-checkout-${dateKey}`, 'recorded');
+                            }
+                        });
+                    }
+                }
+
+                let overtimeData = [];
+                const overtimeRes = await fetch(`${API_BASE}/overtime?employee_id=${encodeURIComponent(employeeId)}`, {
+                    headers: getDashboardAuthHeaders()
+                });
+                if (overtimeRes.ok) {
+                    const overtimeJson = await overtimeRes.json();
+                    if (overtimeJson.status === 'success' && Array.isArray(overtimeJson.data)) {
+                        overtimeData = overtimeJson.data;
+                    }
+                }
+
+                updateDashboardApiCards(attendanceData, overtimeData);
+                renderCalendar();
+                updateAttendanceSummary();
+                if (typeof window.refreshDashboardAttendanceActions === 'function') {
+                    window.refreshDashboardAttendanceActions();
+                }
+            } catch (error) {
+                console.warn('Gagal sinkronisasi dari API, pakai data lokal dulu:', error);
+            }
+        }
+
+        syncDashboardFromApi();
+        console.log('TEST_API_SYNC');
     </script>
 @endsection

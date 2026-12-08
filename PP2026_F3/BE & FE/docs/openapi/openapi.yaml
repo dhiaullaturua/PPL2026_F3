@@ -1,0 +1,191 @@
+openapi: 3.0.3
+info:
+  title: Kehadiran dan Kalender Kerja F3 API
+  version: 0.3.0
+  description: API Kehadiran, koreksi, lembur, jadwal kerja, dan hari libur. Identitas employeeId berasal dari Modul F-2; autentikasi JWT berasal dari Modul F-1.
+servers:
+  - url: http://127.0.0.1:8000/api/v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    EmployeeId:
+      in: query
+      name: employee_id
+      required: false
+      description: employeeId UUID v7 milik Modul F-2. Pada mutasi, nilai dari JWT F-1 lebih berwenang.
+      schema:
+        type: string
+        format: uuid
+        example: "01929b4a-5f10-7a22-9d44-3c8f1b2e7a90"
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          enum: [error]
+        message:
+          type: string
+        code:
+          type: integer
+    AttendanceRecord:
+      type: object
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+          example: "01929b4a-5f10-7a22-9d44-3c8f1b2e7a90"
+        attendance_date:
+          type: string
+          format: date
+        clock_in:
+          type: string
+          format: date-time
+          nullable: true
+        clock_out:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [hadir, terlambat, tidak hadir]
+  responses:
+    Unauthorized:
+      description: Bearer token tidak ada atau kedaluwarsa
+    Forbidden:
+      description: Role tidak memiliki hak akses
+paths:
+  /attendance:
+    get:
+      operationId: getAttendances
+      summary: Daftar riwayat kehadiran
+      parameters:
+        - $ref: "#/components/parameters/EmployeeId"
+        - in: query
+          name: date
+          schema: { type: string, format: date }
+      responses:
+        "200": { description: Berhasil }
+  /attendance/clock-in:
+    post:
+      summary: Clock-in oleh karyawan
+      responses:
+        "201": { description: Clock-in tercatat }
+        "400": { description: Clock-in ganda atau input tidak valid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { description: Alasan keterlambatan wajib diisi }
+  /attendance/clock-out:
+    post:
+      summary: Clock-out oleh karyawan
+      responses:
+        "200": { description: Clock-out tercatat }
+        "400": { description: Clock-out ganda }
+        "404": { description: Data clock-in tidak ditemukan }
+  /attendance/status:
+    patch:
+      summary: Koreksi status manual oleh COO atau Staf Admin
+      responses:
+        "200": { description: Status diperbarui }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /attendance/recap:
+    get:
+      operationId: getAttendanceRecap
+      summary: Rekap bulanan kehadiran
+      parameters:
+        - in: query
+          name: month
+          schema: { type: string, example: "2026-12" }
+        - $ref: "#/components/parameters/EmployeeId"
+      responses:
+        "200": { description: Ringkasan bulanan }
+  /attendance/corrections:
+    get:
+      summary: Daftar pengajuan koreksi
+      responses:
+        "200": { description: Berhasil }
+    post:
+      summary: Ajukan koreksi oleh karyawan
+      responses:
+        "201": { description: Pengajuan tercatat }
+        "422": { description: Validasi gagal }
+  /attendance/corrections/{id}/status:
+    patch:
+      summary: Setujui atau tolak koreksi oleh Admin
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Koreksi diproses }
+        "409": { description: Koreksi sudah diproses }
+  /overtime:
+    get:
+      summary: Daftar lembur
+      responses:
+        "200": { description: Berhasil }
+  /overtime/request:
+    post:
+      summary: Ajukan lembur oleh karyawan
+      responses:
+        "201": { description: Pengajuan tercatat }
+        "422": { description: Validasi gagal }
+  /overtime/{id}/status:
+    patch:
+      summary: Setujui atau tolak lembur oleh Admin
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Status diperbarui }
+        "422": { description: Alasan penolakan wajib diisi }
+  /calendar/schedule:
+    get:
+      summary: Ambil jadwal kerja aktif
+      responses:
+        "200": { description: Berhasil }
+    put:
+      summary: Simpan jadwal kerja oleh COO atau Staf Admin
+      responses:
+        "200": { description: Jadwal diperbarui }
+        "201": { description: Jadwal dibuat }
+        "422": { description: Urutan jam tidak valid }
+  /calendar/holidays:
+    get:
+      summary: Daftar hari libur
+      responses:
+        "200": { description: Berhasil }
+    post:
+      summary: Tambah hari libur oleh Admin
+      responses:
+        "201": { description: Hari libur ditambahkan }
+        "409": { description: Tanggal sudah terdaftar }
+  /calendar/holidays/{id}:
+    patch:
+      summary: Perbarui hari libur
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Berhasil }
+        "409": { description: Tanggal sudah terdaftar }
+    delete:
+      summary: Hapus hari libur
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Berhasil }
