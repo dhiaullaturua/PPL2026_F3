@@ -247,6 +247,16 @@
         const lateReasonInput = document.getElementById('late-reason-input');
         const lateReasonButton = document.getElementById('late-reason-open');
         const isCheckout = @json($mode === 'checkout');
+        const API_BASE = (window.__F3_API_BASE__ ? String(window.__F3_API_BASE__).replace(/\/+$/, '') : '/api/v1');
+        const EMPLOYEE_ID = window.__F3_EMPLOYEE_ID__ || localStorage.getItem('f3-employee-id') || '';
+        const AUTH_HEADERS = () => {
+            const token = window.__F3_TOKEN__ || localStorage.getItem('f3-auth-token') || '';
+            return {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {})
+            };
+        };
         const indonesiaDate = new Intl.DateTimeFormat('id-ID', {
             weekday: 'long',
             day: '2-digit',
@@ -449,6 +459,38 @@
             const isLate = !isCheckout && lateSeconds > 0;
             const latenessMinutes = Math.ceil(lateSeconds / 60);
             const reference = `PRS-${parts.year}${parts.month}${parts.day}-${parts.hour}${parts.minute}${parts.second}`;
+
+            if (!EMPLOYEE_ID) {
+                attendanceCheckInProgress = false;
+                alert('Identitas karyawan belum tersedia. Silakan login kembali melalui Modul F-1.');
+                updateScannerAvailability();
+                return;
+            }
+
+            try {
+                const timestamp = `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+                const response = await fetch(`${API_BASE}/attendance/${isCheckout ? 'clock-out' : 'clock-in'}`, {
+                    method: 'POST',
+                    headers: AUTH_HEADERS(),
+                    body: JSON.stringify({
+                        employee_id: EMPLOYEE_ID,
+                        timestamp,
+                        ...(isCheckout ? {} : {
+                            status: isLate ? 'terlambat' : 'hadir',
+                            barcode_code: reference,
+                            scanner_location: 'Scanner Portal Karyawan'
+                        })
+                    })
+                });
+                const payload = await response.json().catch(() => null);
+                if (!response.ok) throw new Error(payload?.message || 'Presensi gagal dicatat.');
+            } catch (error) {
+                attendanceCheckInProgress = false;
+                alert(error.message);
+                updateScannerAvailability();
+                return;
+            }
+
             const title = document.getElementById('result-title');
             const description = document.getElementById('result-description');
             const icon = document.getElementById('result-icon');
@@ -534,7 +576,7 @@
                 lateReasonInput.focus();
             });
         });
-        document.getElementById('late-reason-form').addEventListener('submit', (event) => {
+        document.getElementById('late-reason-form').addEventListener('submit', async (event) => {
             event.preventDefault();
             const parts = getJakartaParts(new Date());
             const reason = lateReasonInput.value.trim();
@@ -542,10 +584,27 @@
                 lateReasonInput.reportValidity();
                 return;
             }
-            localStorage.setItem(`attendance-late-reason-${getJakartaDateKey(parts)}`, reason);
-            lateReasonModal.hidden = true;
-            lateReasonButton.textContent = 'Alasan Keterlambatan Terkirim';
-            lateReasonButton.focus();
+            try {
+                const response = await fetch(`${API_BASE}/attendance/corrections`, {
+                    method: 'POST',
+                    headers: AUTH_HEADERS(),
+                    body: JSON.stringify({
+                        employee_id: EMPLOYEE_ID,
+                        correction_date: getJakartaDateKey(parts),
+                        requested_status: 'terlambat',
+                        description: 'Alasan keterlambatan presensi masuk.',
+                        late_reason: reason
+                    })
+                });
+                const payload = await response.json().catch(() => null);
+                if (!response.ok) throw new Error(payload?.message || 'Alasan keterlambatan gagal dikirim.');
+                localStorage.setItem(`attendance-late-reason-${getJakartaDateKey(parts)}`, reason);
+                lateReasonModal.hidden = true;
+                lateReasonButton.textContent = 'Alasan Keterlambatan Terkirim';
+                lateReasonButton.focus();
+            } catch (error) {
+                alert(error.message);
+            }
         });
         document.getElementById('result-close').addEventListener('click', () => {
             resultOverlay.hidden = true;

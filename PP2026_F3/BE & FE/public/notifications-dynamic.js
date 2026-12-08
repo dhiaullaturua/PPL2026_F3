@@ -314,11 +314,14 @@
 
     renderDynamicNotifications();
 
+    const f1f2BaseUrl = String(
+        window.__F1_F2_API_BASE__ || localStorage.getItem("f1-f2-api-base") || ""
+    ).trim().replace(/\/+$/, "");
     const token = window.__F3_TOKEN__ || localStorage.getItem("f3-auth-token") || "";
     const akunId = window.__F3_AKUN_ID__ || localStorage.getItem("f3-akun-id") || "";
     const employeeId = window.__F3_EMPLOYEE_ID__ || localStorage.getItem("f3-employee-id") || "";
-    if (token || isValidUuidV7(akunId) || isValidUuidV7(employeeId)) {
-        loadF3UserContext({ akunId, employeeId, token })
+    if (f1f2BaseUrl && (token || isValidUuidV7(akunId) || isValidUuidV7(employeeId))) {
+        loadF3UserContext({ baseUrl: f1f2BaseUrl, akunId, employeeId, token })
             .then((ctx) => {
                 activeUserContext = ctx;
                 renderDynamicNotifications();

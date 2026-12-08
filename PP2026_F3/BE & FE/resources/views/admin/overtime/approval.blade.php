@@ -18,7 +18,7 @@
             <button class="admin-primary-button" id="admin-approve-selected" type="button" disabled>✓ Setujui Terpilih</button>
         </div>
         <p class="admin-notice" id="admin-overtime-notice" role="status" aria-live="polite"></p>
-        <section aria-label="Daftar pengajuan lembur">
+        <section id="admin-overtime-list" aria-label="Daftar pengajuan lembur">
             <article class="admin-overtime-card" data-request-id="spl-001" data-status="pending">
                 <div class="admin-card-heading"><input class="admin-card-check" type="checkbox" aria-label="Pilih pengajuan Bambang Tria"><span class="admin-person-photo" aria-hidden="true">BT</span><div class="admin-person-name">Bambang Tria<span class="admin-person-role">Site Supervisor · C</span><span class="admin-overtime-type">◷ SPL Lembur · Hari Kerja</span></div></div>
                 <div class="admin-job-details"><div class="admin-job-date"><span>▣ Kamis, 24 Okt 2024</span><span class="admin-hours">3.5 Jam</span></div><div class="admin-job-time"><span>◷ 17:30 - 21:00 WIB　(Kompensasi: 1.5x - 2.0x Upah Jam)</span></div><p class="admin-task">Tugas: “Penyelesaian inspeksi gate scanner &amp; pengelasan struktur rangka lobi timur sebelum audit esok hari.”</p></div>

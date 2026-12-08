@@ -1,0 +1,8 @@
+{
+  "status": "success",
+  "token": "<JWT_F1_DEMO>",
+  "data": {
+    "akunId": "01929b4a-83a1-7d55-8b12-9f7c2e4a6b10",
+    "kodePeran": "karyawan"
+  }
+}

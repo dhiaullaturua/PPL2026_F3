@@ -6,8 +6,8 @@
     <main class="admin-shell admin-insights-shell">
         <header class="admin-header"><div><span class="admin-chip">ADMIN</span><h1>Rekap Absensi</h1></div><a href="{{ route('admin.calendar.index') }}" class="admin-avatar" aria-label="Kelola kalender libur">A</a></header>
         <nav class="admin-period-tabs" aria-label="Periode rekap"><button type="button" data-recap-period="weekly">Mingguan</button><button class="active" type="button" data-recap-period="monthly">Bulanan</button><button type="button" data-recap-period="yearly">Tahunan</button></nav>
-        <label class="admin-month-picker"><span>▦</span><select id="admin-recap-month" aria-label="Pilih bulan"><option value="2026-10">Oktober 2026</option><option value="2026-09">September 2026</option><option value="2026-08">Agustus 2026</option></select></label>
-        <section class="admin-recap-metrics"><article><span>✓ <b>+1.2%</b></span><strong>96.4%</strong><small>Rata Kehadiran</small></article><article><span>◷</span><strong>342 Jam</strong><small>Total Lembur</small></article><article><span>◴ <b>-4x</b></span><strong>48 Insiden</strong><small>Keterlambatan</small></article></section>
+        <label class="admin-month-picker"><span>▦</span><select id="admin-recap-month" aria-label="Pilih bulan"><option value="2026-12" selected>Desember 2026</option><option value="2026-11">November 2026</option><option value="2026-10">Oktober 2026</option><option value="2026-09">September 2026</option></select></label>
+        <section class="admin-recap-metrics"><article><span>✓</span><strong>0%</strong><small>Rata Kehadiran</small></article><article><span>◷</span><strong>0 Jam</strong><small>Total Lembur</small></article><article><span>◴</span><strong>0 Insiden</strong><small>Keterlambatan</small></article></section>
         <div class="admin-list-title"><h2>Rekap Pegawai <span class="admin-employee-count">3 Karyawan</span></h2></div>
         <label class="admin-search"><span aria-hidden="true">⌕</span><input id="admin-employee-search" type="search" placeholder="Cari nama, NIP, posisi..."></label>
         <section class="admin-employee-list" id="admin-employee-list">
