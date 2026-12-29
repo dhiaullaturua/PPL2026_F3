@@ -33,6 +33,7 @@ return [
 
     'f1' => [
         'base_url' => rtrim(env('F1_SERVICE_URL', ''), '/'),
+        'account_path' => env('F1_ACCOUNT_PATH', '/identity/accounts'),
         'jwt_secret' => env('F1_JWT_SECRET'),
         'jwt_algorithm' => env('F1_JWT_ALGORITHM', 'HS256'),
         'mock' => env('F1_API_MODE', 'mock') === 'mock',
